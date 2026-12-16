@@ -148,30 +148,12 @@ function formLaporan(iso) {
   <div class="row" style="margin-top:14px"><button class="b" onclick="draf()">Simpan draf</button><span class="sp"></span><button class="b" onclick="tutup()">Batal</button><button class="b p" onclick="kirim(this)">Kirim laporan</button></div>`);
   formAktif = true;
 }
-// Sidik jari foto (dari isi gambar, bukan nama berkas) untuk menolak foto yang sama.
-const sidik = async teks => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(teks)))].slice(0, 12).map(b => b.toString(16).padStart(2, '0')).join('');
-function fotoSama(d, n) {
-  const salah = [], lama = {};
-  D.laporan.forEach(l => {
-    if (l.kegiatanId === kegId && l.tanggal === d.iso) return; // laporan yang sedang diganti
-    try { (JSON.parse(l.data).fotoHash || []).forEach(h => lama[h] = l.tanggal); } catch (e) {}
-  });
-  for (let i = 0; i < n; i++) {
-    if (!foto[i]) continue;
-    const j = foto.slice(0, i).findIndex(f => f && f.sidik === foto[i].sidik);
-    if (j >= 0) salah.push(`Foto dokumentasi ${i + 1} sama dengan foto ${j + 1}`);
-    if (lama[foto[i].sidik]) salah.push(`Foto dokumentasi ${i + 1} sudah pernah dikirim pada laporan ${tgl(lama[foto[i].sidik]).tgl}`);
-  }
-  return salah;
-}
 async function pilihFoto(i, inp) {
   const file = inp.files && inp.files[0], box = $('ft' + i);
   foto[i] = null;
   if (!file) return;
   box.textContent = 'Memproses foto…';
-  try { foto[i] = await lpComp(file); foto[i].sidik = await sidik(foto[i].u); box.innerHTML = `<img src="${foto[i].u}" alt="Pratinjau foto ${i + 1}" style="height:96px;border-radius:8px;margin-top:5px">`;
-    const sama = fotoSama(bacaForm(), +D.kegiatan.find(x => x.id === kegId).jumlahFoto || 0);
-    if (sama.length) toast(sama[0] + '. Pilih foto lain.'); }
+  try { foto[i] = await lpComp(file); box.innerHTML = `<img src="${foto[i].u}" alt="Pratinjau foto ${i + 1}" style="height:96px;border-radius:8px;margin-top:5px">`; }
   catch (e) { box.textContent = 'Foto tidak bisa dibaca. Pilih berkas JPG atau PNG.'; }
 }
 function bacaForm() {
@@ -211,7 +193,7 @@ function periksaLaporan(k, d, baku, n) {
   const huruf = d.saran.replace(/\s+/g, ' ').trim().length;
   if (huruf < 20) salah.push(`Kendala/Solusi dan Rencana Tindak Lanjut minimal 20 karakter (sekarang ${huruf})`);
   for (let i = 0; i < n; i++) if (!foto[i]) salah.push('Foto dokumentasi ' + (i + 1) + ' belum dipilih');
-  return salah.concat(fotoSama(d, n));
+  return salah;
 }
 function kirim(btn) {
   jalan(btn, async () => {
@@ -230,7 +212,6 @@ function kirim(btn) {
     let s = '';
     for (let i = 0; i < pdf.length; i += 8192) s += String.fromCharCode.apply(null, pdf.subarray(i, i + 8192));
     toast('Mengirim…');
-    d.fotoHash = foto.slice(0, n).map(f => f.sidik);
     await api('kirim', { kegiatanId: k.id, tanggal: d.iso, data: JSON.stringify(d), pdf: btoa(s) });
     lsSet(kunciDraf(k.id, d.iso), null); lsSet(kunciDraf(k.id, ''), null);
     D = await api('data'); render();
