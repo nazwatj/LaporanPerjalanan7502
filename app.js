@@ -133,7 +133,7 @@ function formLaporan(iso) {
   const n = +k.jumlahFoto || 0, baku = lines(k.uraian);
   // Selalu pakai kalimat terbaru dari admin; jam yang sudah diisi tetap dipertahankan.
   const uraian = baku.length ? baku.map((t, i) => Object.assign({ mulai: '', selesai: '' }, d.uraian[i], { teks: t })) : d.uraian;
-  modal(`<div style="position:sticky;top:-18px;z-index:1;background:#fff;margin:-18px -18px 8px;padding:12px 18px;border-bottom:1px solid var(--line)"><button type="button" class="b s" onclick="history.back()">← Kembali</button></div><h2>${esc(k.nama)}</h2><div class="mut">Semua kolom wajib diisi kecuali kendala/solusi dan rencana tindak lanjut. Kalimat uraian di PDF terisi otomatis.</div>
+  modal(`<div style="position:sticky;top:-18px;z-index:1;background:#fff;margin:-18px -18px 8px;padding:12px 18px;border-bottom:1px solid var(--line)"><button type="button" class="b s" onclick="history.back()">← Kembali</button></div><h2>${esc(k.nama)}</h2><div class="mut">Semua kolom wajib diisi, total jam minimal 4 jam. Kalimat uraian di PDF terisi otomatis.</div>
   <label>Tanggal tugas</label><input type="date" id="f_iso" value="${esc(d.iso)}">
   <label>Nama</label><input id="f_nama" value="${esc(me.nama)}" readonly>
   <label>Jabatan</label><input id="f_jabatan" value="${esc(d.jabatan)}">
@@ -141,18 +141,37 @@ function formLaporan(iso) {
   ${lines(k.fields).map(f => `<label>${esc(f)}</label><input class="fx" data-f="${esc(f)}" value="${esc(d.fields[f])}">`).join('')}
   <div id="urs">${uraian.map((r, i) => barisUraian(r, i, uraian, !baku.length)).join('')}</div>
   ${baku.length ? '' : `<button type="button" class="b s" style="margin-top:8px" onclick="$('urs').insertAdjacentHTML('beforeend',barisUraian({},0,[],true))">Tambah baris uraian</button>`}
-  <label>Kendala/Solusi dan Rencana Tindak Lanjut</label><textarea id="f_saran">${esc(d.saran)}</textarea>
+  <label>Kendala/Solusi dan Rencana Tindak Lanjut (minimal 20 karakter)</label><textarea id="f_saran">${esc(d.saran)}</textarea>
   ${Array.from({ length: n }, (_, i) => `<label>Foto dokumentasi ${i + 1}</label><input type="file" accept="image/*" onchange="pilihFoto(${i},this)"><div id="ft${i}"></div>`).join('')}
   ${sent ? '<div class="flag">Tanggal ini sudah terkirim. Mengirim ulang mengganti PDF sebelumnya, dan foto perlu dipilih lagi.</div>' : ''}
+  <div id="f_warn"></div>
   <div class="row" style="margin-top:14px"><button class="b" onclick="draf()">Simpan draf</button><span class="sp"></span><button class="b" onclick="tutup()">Batal</button><button class="b p" onclick="kirim(this)">Kirim laporan</button></div>`);
   formAktif = true;
+}
+// Sidik jari foto (dari isi gambar, bukan nama berkas) untuk menolak foto yang sama.
+const sidik = async teks => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(teks)))].slice(0, 12).map(b => b.toString(16).padStart(2, '0')).join('');
+function fotoSama(d, n) {
+  const salah = [], lama = {};
+  D.laporan.forEach(l => {
+    if (l.kegiatanId === kegId && l.tanggal === d.iso) return; // laporan yang sedang diganti
+    try { (JSON.parse(l.data).fotoHash || []).forEach(h => lama[h] = l.tanggal); } catch (e) {}
+  });
+  for (let i = 0; i < n; i++) {
+    if (!foto[i]) continue;
+    const j = foto.slice(0, i).findIndex(f => f && f.h === foto[i].h);
+    if (j >= 0) salah.push(`Foto dokumentasi ${i + 1} sama dengan foto ${j + 1}`);
+    if (lama[foto[i].h]) salah.push(`Foto dokumentasi ${i + 1} sudah pernah dikirim pada laporan ${tgl(lama[foto[i].h]).tgl}`);
+  }
+  return salah;
 }
 async function pilihFoto(i, inp) {
   const file = inp.files && inp.files[0], box = $('ft' + i);
   foto[i] = null;
   if (!file) return;
   box.textContent = 'Memproses foto…';
-  try { foto[i] = await lpComp(file); box.innerHTML = `<img src="${foto[i].u}" alt="Pratinjau foto ${i + 1}" style="height:96px;border-radius:8px;margin-top:5px">`; }
+  try { foto[i] = await lpComp(file); foto[i].h = await sidik(foto[i].u); box.innerHTML = `<img src="${foto[i].u}" alt="Pratinjau foto ${i + 1}" style="height:96px;border-radius:8px;margin-top:5px">`;
+    const sama = fotoSama(bacaForm(), +D.kegiatan.find(x => x.id === kegId).jumlahFoto || 0);
+    if (sama.length) toast(sama[0] + '. Pilih foto lain.'); }
   catch (e) { box.textContent = 'Foto tidak bisa dibaca. Pilih berkas JPG atau PNG.'; }
 }
 function bacaForm() {
@@ -174,13 +193,32 @@ function identitas(k, d) {
 }
 // "Identifikasi ...", "Pendataan ...", dst. diambil dari nama kegiatan; selain itu dianggap pendataan.
 const jenisKerja = nama => ((nama.match(/identifikasi|pendataan|pemutakhiran|pencacahan|pemeriksaan|pengawasan/i) || ['pendataan'])[0]).toLowerCase();
+// Semua pelanggaran dikumpulkan sekaligus supaya petugas tidak memperbaiki satu per satu.
+function periksaLaporan(k, d, baku, n) {
+  const salah = [], menit = j => +j.slice(0, 2) * 60 + +j.slice(3, 5);
+  [[d.iso, 'Tanggal tugas'], [d.jabatan, 'Jabatan'], [d.asal, 'Alamat asal']].concat(lines(k.fields).map(f => [d.fields[f], f]))
+    .forEach(([isi, nama]) => { if (!isi) salah.push(nama + ' belum diisi'); });
+  let total = 0, jamLengkap = d.uraian.length > 0;
+  d.uraian.forEach((r, i) => {
+    const bagian = baku ? (i === 0 ? 'Berangkat' : i === d.uraian.length - 1 ? 'Pulang' : 'Pelaksanaan') : 'Baris ' + (i + 1);
+    if (!r.mulai || !r.selesai) { jamLengkap = false; salah.push('Jam ' + bagian + ' belum lengkap'); }
+    else if (menit(r.selesai) <= menit(r.mulai)) { jamLengkap = false; salah.push('Jam selesai ' + bagian + ' harus setelah jam mulainya'); }
+    else total += menit(r.selesai) - menit(r.mulai);
+    if (!r.teks) salah.push('Uraian ' + bagian + ' belum diisi');
+  });
+  if (!d.uraian.length) salah.push('Uraian kegiatan belum ada');
+  if (jamLengkap && total < 240) salah.push(`Total jam minimal 4 jam (sekarang ${Math.floor(total / 60)} jam ${total % 60} menit)`);
+  const huruf = d.saran.replace(/\s+/g, ' ').trim().length;
+  if (huruf < 20) salah.push(`Kendala/Solusi dan Rencana Tindak Lanjut minimal 20 karakter (sekarang ${huruf})`);
+  for (let i = 0; i < n; i++) if (!foto[i]) salah.push('Foto dokumentasi ' + (i + 1) + ' belum dipilih');
+  return salah.concat(fotoSama(d, n));
+}
 function kirim(btn) {
   jalan(btn, async () => {
     const k = D.kegiatan.find(x => x.id === kegId), d = bacaForm(), n = +k.jumlahFoto || 0, baku = lines(k.uraian).length;
-    const kurang = !d.iso ? 'Tanggal tugas' : !d.jabatan ? 'Jabatan' : !d.asal ? 'Alamat asal' : Object.keys(d.fields).find(f => !d.fields[f]);
-    if (kurang) throw new Error(kurang + ' belum diisi');
-    if (!d.uraian.length || d.uraian.some(r => !r.mulai || !r.selesai || !r.teks)) throw new Error((baku ? 'Lengkapi jam di setiap bagian' : 'Lengkapi jam dan uraian di setiap baris'));
-    for (let i = 0; i < n; i++) if (!foto[i]) throw new Error('Foto dokumentasi ' + (i + 1) + ' belum dipilih');
+    const salah = periksaLaporan(k, d, baku, n);
+    $('f_warn').innerHTML = salah.length ? `<div class="flag" role="alert" style="border-color:var(--bad);color:var(--bad)"><b>Laporan belum dikirim. Perbaiki dulu:</b><ul style="margin:4px 0 0;padding-left:18px">${salah.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : '';
+    if (salah.length) { $('f_warn').scrollIntoView({ block: 'center' }); throw new Error('Laporan belum lengkap'); }
     const vars = Object.assign({ nama: d.nama, asal: d.asal, kegiatan: k.nama, jenis: jenisKerja(k.nama) }, d.fields);
     const isi = s => s.replace(/\{([^{}]+)\}/g, (m, x) => vars[x.trim()] !== undefined ? vars[x.trim()] : m);
     const t = tgl(d.iso);
@@ -192,6 +230,7 @@ function kirim(btn) {
     let s = '';
     for (let i = 0; i < pdf.length; i += 8192) s += String.fromCharCode.apply(null, pdf.subarray(i, i + 8192));
     toast('Mengirim…');
+    d.fotoHash = foto.slice(0, n).map(f => f.h);
     await api('kirim', { kegiatanId: k.id, tanggal: d.iso, data: JSON.stringify(d), pdf: btoa(s) });
     lsSet(kunciDraf(k.id, d.iso), null); lsSet(kunciDraf(k.id, ''), null);
     D = await api('data'); render();
