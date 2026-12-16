@@ -133,7 +133,7 @@ function formLaporan(iso) {
   const n = +k.jumlahFoto || 0, baku = lines(k.uraian);
   // Selalu pakai kalimat terbaru dari admin; jam yang sudah diisi tetap dipertahankan.
   const uraian = baku.length ? baku.map((t, i) => Object.assign({ mulai: '', selesai: '' }, d.uraian[i], { teks: t })) : d.uraian;
-  modal(`<div style="position:sticky;top:-18px;z-index:1;background:#fff;margin:-18px -18px 8px;padding:12px 18px;border-bottom:1px solid var(--line)"><button type="button" class="b s" onclick="history.back()">← Kembali</button></div><h2>${esc(k.nama)}</h2><div class="mut">Semua kolom wajib diisi kecuali saran. Kalimat uraian di PDF terisi otomatis.</div>
+  modal(`<div style="position:sticky;top:-18px;z-index:1;background:#fff;margin:-18px -18px 8px;padding:12px 18px;border-bottom:1px solid var(--line)"><button type="button" class="b s" onclick="history.back()">← Kembali</button></div><h2>${esc(k.nama)}</h2><div class="mut">Semua kolom wajib diisi kecuali kendala/solusi dan rencana tindak lanjut. Kalimat uraian di PDF terisi otomatis.</div>
   <label>Tanggal tugas</label><input type="date" id="f_iso" value="${esc(d.iso)}">
   <label>Nama</label><input id="f_nama" value="${esc(me.nama)}" readonly>
   <label>Jabatan</label><input id="f_jabatan" value="${esc(d.jabatan)}">
@@ -141,7 +141,7 @@ function formLaporan(iso) {
   ${lines(k.fields).map(f => `<label>${esc(f)}</label><input class="fx" data-f="${esc(f)}" value="${esc(d.fields[f])}">`).join('')}
   <div id="urs">${uraian.map((r, i) => barisUraian(r, i, uraian, !baku.length)).join('')}</div>
   ${baku.length ? '' : `<button type="button" class="b s" style="margin-top:8px" onclick="$('urs').insertAdjacentHTML('beforeend',barisUraian({},0,[],true))">Tambah baris uraian</button>`}
-  <label>Saran/Masukan (kendala dan solusi)</label><textarea id="f_saran">${esc(d.saran)}</textarea>
+  <label>Kendala/Solusi dan Rencana Tindak Lanjut</label><textarea id="f_saran">${esc(d.saran)}</textarea>
   ${Array.from({ length: n }, (_, i) => `<label>Foto dokumentasi ${i + 1}</label><input type="file" accept="image/*" onchange="pilihFoto(${i},this)"><div id="ft${i}"></div>`).join('')}
   ${sent ? '<div class="flag">Tanggal ini sudah terkirim. Mengirim ulang mengganti PDF sebelumnya, dan foto perlu dipilih lagi.</div>' : ''}
   <div class="row" style="margin-top:14px"><button class="b" onclick="draf()">Simpan draf</button><span class="sp"></span><button class="b" onclick="tutup()">Batal</button><button class="b p" onclick="kirim(this)">Kirim laporan</button></div>`);

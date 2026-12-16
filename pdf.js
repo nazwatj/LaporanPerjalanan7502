@@ -63,7 +63,7 @@ function lpBuild(d, imgs) {
     const part = saran.slice(0, room);
     saran = saran.slice(room);
     const h = Math.max(5, part.length) * LH + 24;
-    T(50, y + 4, first ? 'Saran/Masukan :' : 'Saran/Masukan (lanjutan) :', 1);
+    T(50, y + 4, first ? 'Kendala/Solusi dan Rencana Tindak Lanjut :' : 'Kendala/Solusi dan Rencana Tindak Lanjut (lanjutan) :', 1);
     part.forEach((s, k) => T(50, y + 18 + k * LH, s));
     L(X0, y + h, X3, y + h); L(X0, y, X0, y + h); L(X3, y, X3, y + h);
     y += h; first = false;
