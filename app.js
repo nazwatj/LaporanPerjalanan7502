@@ -13,8 +13,23 @@ const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localSt
 let sesi = lsGet('lapkeg-sesi'), D = null, tab = 'kegiatan', kegId = '', fKeg = '', fTgl = '', foto = [], pdfUrl = '';
 
 function toast(m) { const t = $('toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', 4000); }
-function modal(h) { $('mb').innerHTML = h; $('modal').style.display = 'flex'; }
-function tutup() { $('modal').style.display = 'none'; }
+const terbuka = () => $('modal').style.display === 'flex';
+let lewati = false, formAktif = false;
+function modal(h) { if (!terbuka()) history.pushState({ lk: 1 }, ''); formAktif = false; $('mb').innerHTML = h; $('modal').style.display = 'flex'; }
+function sembunyikan() { formAktif = false; $('modal').style.display = 'none'; }
+function tutup() { if (!terbuka()) return; sembunyikan(); lewati = true; history.back(); }
+function pilihKegiatan(id) { kegId = id; history.pushState({ lk: 1 }, ''); render(); }
+// Kembali dari form laporan: isian disimpan sebagai draf supaya tidak hilang.
+function simpanDrafForm() {
+  if (!formAktif) return;
+  const d = bacaForm();
+  if (!d.iso) return;
+  lsSet(kunciDraf(kegId, d.iso), d); lsSet(kunciDraf(kegId, ''), d); toast('Disimpan sebagai draf');
+}
+window.addEventListener('popstate', () => {
+  if (lewati) { lewati = false; return; }
+  if (terbuka()) { simpanDrafForm(); sembunyikan(); } else if (kegId) { kegId = ''; render(); }
+});
 
 async function api(a, b) {
   const q = Object.assign({ a, t: sesi && sesi.t }, b);
@@ -37,16 +52,24 @@ async function jalan(btn, fn) {
   if (btn) btn.disabled = false;
 }
 async function muat() { D = await api('data'); render(); }
-function keluar() { sesi = null; D = null; kegId = ''; lsSet('lapkeg-sesi', null); tutup(); render(); }
+function keluar() { sesi = null; D = null; kegId = ''; lsSet('lapkeg-sesi', null); tutup(); render(); muatNama(); }
 
 /* ---------- masuk ---------- */
-let peran = 'petugas';
+let peran = 'petugas', daftarNama = null;
+async function muatNama() {
+  try { daftarNama = (await api('nama')).nama; } catch (e) { return; } // gagal: tetap ketik manual
+  if (!sesi && peran === 'petugas' && !val('lk')) render();
+}
+function inputNama() {
+  if (!daftarNama || !daftarNama.length) return '<input id="ln" autocomplete="username">';
+  return `<select id="ln"><option value="">— pilih nama —</option>${daftarNama.map(n => `<option>${esc(n)}</option>`).join('')}</select>`;
+}
 function vMasuk() {
   const adm = peran === 'admin';
   return `<div class="card" style="margin-top:22px"><h2>Masuk</h2>
   <div class="tabs"><button class="${adm ? '' : 'on'}" onclick="peran='petugas';render()">Petugas</button><button class="${adm ? 'on' : ''}" onclick="peran='admin';render()">Admin</button></div>
   <form onsubmit="event.preventDefault();masuk(this.querySelector('button'))">
-  ${adm ? '' : '<label for="ln">Nama lengkap</label><input id="ln" autocomplete="username">'}
+  ${adm ? '' : '<label for="ln">Nama lengkap</label>' + inputNama()}
   <label for="lk">${adm ? 'Password admin' : 'Kode petugas (5 digit)'}</label><input id="lk" type="password" autocomplete="current-password" ${adm ? '' : 'inputmode="numeric"'}>
   <button class="b p" style="width:100%;margin-top:14px">Masuk</button></form></div>
   ${DEMO ? '<div class="flag"><b>Mode demo.</b> Data hanya tersimpan di perangkat ini. Admin: password <b>admin123</b>. Petugas: <b>Petugas Contoh</b>, kode <b>12345</b>.</div>' : ''}`;
@@ -72,17 +95,22 @@ function vPetugas() {
   const k = D.kegiatan.find(x => x.id === kegId);
   if (!k) {
     return `<div class="card"><h2>Pilih kegiatan</h2><div class="mut">Hanya kegiatan aktif yang Anda ikuti yang tampil.</div></div>` +
-      (D.kegiatan.map(x => `<div class="card row"><div class="f"><h3>${esc(x.nama)}</h3><div class="mut">${D.laporan.filter(l => l.kegiatanId === x.id).length} laporan terkirim</div></div><button class="b p" onclick="kegId='${esc(x.id)}';render()">Pilih</button></div>`).join('') ||
+      (D.kegiatan.map(x => `<div class="card row"><div class="f"><h3>${esc(x.nama)}</h3><div class="mut">${D.laporan.filter(l => l.kegiatanId === x.id).length} laporan terkirim</div></div><button class="b p" onclick="pilihKegiatan('${esc(x.id)}')">Pilih</button></div>`).join('') ||
         '<div class="card mut">Belum ada kegiatan untuk Anda. Hubungi admin.</div>');
   }
   const lap = D.laporan.filter(l => l.kegiatanId === k.id).sort((a, b) => b.tanggal.localeCompare(a.tanggal));
-  return `<button class="b s" onclick="kegId='';render()">← Kegiatan lain</button>
+  return `<button class="b s" onclick="history.back()">← Kegiatan lain</button>
   <div class="card"><h2>${esc(k.nama)}</h2><div class="mut">Satu laporan per tanggal tugas.</div><button class="b p" style="margin-top:10px" onclick="formLaporan('')">Isi laporan</button></div>` +
     (lap.map(l => { const t = tgl(l.tanggal); return `<div class="card row"><div class="f"><b>${t.hari}, ${t.tgl}</b><div class="mut">Dikirim ${esc(l.dikirim)}</div></div><span class="tag ok">Terkirim</span><button class="b s" onclick="formLaporan('${esc(l.tanggal)}')">Ubah</button></div>`; }).join('') ||
       '<div class="card mut">Belum ada laporan untuk kegiatan ini.</div>');
 }
 
-function barisUraian(r) {
+// Kalimat uraian diatur admin; petugas cukup mengisi jam. Kotak teks hanya muncul bila admin belum mengisinya.
+function barisUraian(r, i, semua, tampil) {
+  if (!tampil) {
+    const judul = i === 0 ? 'Berangkat' : i === semua.length - 1 ? 'Pulang' : 'Pelaksanaan' + (semua.length > 3 ? ' ' + i : '');
+    return `<div class="uk"><b>${judul}</b><div class="row"><div class="f"><label>Jam mulai</label><input type="time" class="um" value="${esc(r.mulai)}"></div><div class="f"><label>Jam selesai</label><input type="time" class="us" value="${esc(r.selesai)}"></div></div><input type="hidden" class="ut" value="${esc(r.teks)}"></div>`;
+  }
   return `<div class="uk"><div class="row"><div class="f"><label>Jam mulai</label><input type="time" class="um" value="${esc(r.mulai)}"></div><div class="f"><label>Jam selesai</label><input type="time" class="us" value="${esc(r.selesai)}"></div></div>
   <label>Uraian kegiatan</label><textarea class="ut">${esc(r.teks)}</textarea><button type="button" class="b s d" onclick="this.parentNode.remove()">Hapus baris</button></div>`;
 }
@@ -97,19 +125,22 @@ function formLaporan(iso) {
     uraian: (lines(k.uraian).length ? lines(k.uraian) : ['']).map(t => ({ mulai: '', selesai: '', teks: t }))
   };
   foto = [];
-  const n = +k.jumlahFoto || 0;
-  modal(`<h2>${esc(k.nama)}</h2><div class="mut">Semua kolom wajib diisi kecuali saran. Tulisan dalam {kurung} terisi otomatis dari kolom di atas saat dikirim.</div>
+  const n = +k.jumlahFoto || 0, baku = lines(k.uraian);
+  // Selalu pakai kalimat terbaru dari admin; jam yang sudah diisi tetap dipertahankan.
+  const uraian = baku.length ? baku.map((t, i) => Object.assign({ mulai: '', selesai: '' }, d.uraian[i], { teks: t })) : d.uraian;
+  modal(`<button type="button" class="b s" style="position:sticky;top:-8px;z-index:1" onclick="history.back()">← Kembali</button><h2 style="margin-top:8px">${esc(k.nama)}</h2><div class="mut">Semua kolom wajib diisi kecuali saran. Kalimat uraian di PDF terisi otomatis.</div>
   <label>Tanggal tugas</label><input type="date" id="f_iso" value="${esc(d.iso)}">
   <label>Nama</label><input id="f_nama" value="${esc(me.nama)}" readonly>
   <label>Jabatan</label><input id="f_jabatan" value="${esc(d.jabatan)}">
   <label>Berangkat dari (alamat asal)</label><input id="f_asal" value="${esc(d.asal)}">
   ${lines(k.fields).map(f => `<label>${esc(f)}</label><input class="fx" data-f="${esc(f)}" value="${esc(d.fields[f])}">`).join('')}
-  <div id="urs">${d.uraian.map(barisUraian).join('')}</div>
-  <button type="button" class="b s" style="margin-top:8px" onclick="$('urs').insertAdjacentHTML('beforeend',barisUraian({}))">Tambah baris uraian</button>
+  <div id="urs">${uraian.map((r, i) => barisUraian(r, i, uraian, !baku.length)).join('')}</div>
+  ${baku.length ? '' : `<button type="button" class="b s" style="margin-top:8px" onclick="$('urs').insertAdjacentHTML('beforeend',barisUraian({},0,[],true))">Tambah baris uraian</button>`}
   <label>Saran/Masukan (kendala dan solusi)</label><textarea id="f_saran">${esc(d.saran)}</textarea>
   ${Array.from({ length: n }, (_, i) => `<label>Foto dokumentasi ${i + 1}</label><input type="file" accept="image/*" onchange="pilihFoto(${i},this)"><div id="ft${i}"></div>`).join('')}
   ${sent ? '<div class="flag">Tanggal ini sudah terkirim. Mengirim ulang mengganti PDF sebelumnya, dan foto perlu dipilih lagi.</div>' : ''}
   <div class="row" style="margin-top:14px"><button class="b" onclick="draf()">Simpan draf</button><span class="sp"></span><button class="b" onclick="tutup()">Batal</button><button class="b p" onclick="kirim(this)">Kirim laporan</button></div>`);
+  formAktif = true;
 }
 async function pilihFoto(i, inp) {
   const file = inp.files && inp.files[0], box = $('ft' + i);
@@ -140,10 +171,10 @@ function identitas(k, d) {
 const jenisKerja = nama => ((nama.match(/identifikasi|pendataan|pemutakhiran|pencacahan|pemeriksaan|pengawasan/i) || ['pendataan'])[0]).toLowerCase();
 function kirim(btn) {
   jalan(btn, async () => {
-    const k = D.kegiatan.find(x => x.id === kegId), d = bacaForm(), n = +k.jumlahFoto || 0;
+    const k = D.kegiatan.find(x => x.id === kegId), d = bacaForm(), n = +k.jumlahFoto || 0, baku = lines(k.uraian).length;
     const kurang = !d.iso ? 'Tanggal tugas' : !d.jabatan ? 'Jabatan' : !d.asal ? 'Alamat asal' : Object.keys(d.fields).find(f => !d.fields[f]);
     if (kurang) throw new Error(kurang + ' belum diisi');
-    if (!d.uraian.length || d.uraian.some(r => !r.mulai || !r.selesai || !r.teks)) throw new Error('Lengkapi jam dan uraian di setiap baris');
+    if (!d.uraian.length || d.uraian.some(r => !r.mulai || !r.selesai || !r.teks)) throw new Error((baku ? 'Lengkapi jam di setiap bagian' : 'Lengkapi jam dan uraian di setiap baris'));
     for (let i = 0; i < n; i++) if (!foto[i]) throw new Error('Foto dokumentasi ' + (i + 1) + ' belum dipilih');
     const vars = Object.assign({ nama: d.nama, asal: d.asal, kegiatan: k.nama, jenis: jenisKerja(k.nama) }, d.fields);
     const isi = s => s.replace(/\{([^{}]+)\}/g, (m, x) => vars[x.trim()] !== undefined ? vars[x.trim()] : m);
@@ -472,5 +503,6 @@ function gantiPw(btn) {
 
 $('instansi').textContent = window.INSTANSI;
 render();
+if (!sesi) muatNama();
 if (sesi) muat().catch(e => toast(e.message));
 if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !DEMO) navigator.serviceWorker.register('sw.js').catch(() => {});

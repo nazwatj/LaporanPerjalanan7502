@@ -17,6 +17,7 @@
 
   window.demoApi = function (q) {
     q = JSON.parse(JSON.stringify(q));
+    if (q.a === 'nama') return { ok: true, nama: db.petugas.filter(p => p.aktif === '1').map(p => p.nama).sort((a, b) => a.localeCompare(b)) };
     if (q.a === 'login') {
       if (q.role === 'admin') return q.kode === db.pw ? { ok: true, t: 'admin', role: 'admin', nama: 'Admin' } : bad('Password admin salah');
       const u = db.petugas.find(p => p.aktif === '1' && norm(p.nama) === norm(q.nama) && p.kode === q.kode);
@@ -25,7 +26,7 @@
     const me = db.petugas.find(p => p.id === q.t && p.aktif === '1'), admin = q.t === 'admin';
     if (!me && !admin) return bad('SESI');
     if (q.a === 'data') {
-      if (admin) return { ok: true, kegiatan: db.kegiatan, petugas: db.petugas, laporan: db.laporan };
+      if (admin) return { ok: true, kegiatan: db.kegiatan, petugas: db.petugas, laporan: db.laporan, kepka: db.kepka || [] };
       return { ok: true, saya: me, kegiatan: db.kegiatan.filter(k => k.aktif === '1' && ikut(me, k.id)), laporan: db.laporan.filter(l => l.petugasId === me.id) };
     }
     if (q.a === 'kirim') {
@@ -34,6 +35,7 @@
       up(db.laporan, rec);
     } else if (!admin) return bad('Khusus admin');
     else if (q.a === 'simpanKegiatan') { q.k.id = q.k.id || uid('K'); up(db.kegiatan, q.k); }
+    else if (q.a === 'simpanKepka') db.kepka = q.list;
     else if (q.a === 'simpanPetugas') {
       for (const p of q.list) {
         if (db.petugas.some(x => x.id !== p.id && norm(x.nama) === norm(p.nama))) return bad('Nama sudah terdaftar: ' + p.nama);
