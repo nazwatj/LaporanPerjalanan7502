@@ -1,4 +1,5 @@
 const DEMO = !window.API_URL;
+const VERSI = '2026-12-16.1'; // samakan dengan version.json setiap kali ada pembaruan
 const HARI = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 const BLN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 const $ = id => document.getElementById(id);
@@ -527,6 +528,30 @@ function gantiPw(btn) {
 }
 
 $('instansi').textContent = window.INSTANSI;
+/* ---------- pembaruan versi ---------- */
+const BERKAS = ['./', 'index.html', 'app.js', 'pdf.js', 'demo.js', 'config.js', 'sw.js'];
+let ditunda = '';
+async function cekVersi() {
+  if ($('versi')) return;
+  let baru;
+  try { baru = (await (await fetch('version.json?t=' + Date.now(), { cache: 'no-store' })).json()).versi; } catch (e) { return; }
+  if (!baru || baru === VERSI || baru === ditunda || $('versi')) return;
+  document.body.insertAdjacentHTML('beforeend', `<div id="versi" role="alertdialog" aria-label="Pembaruan tersedia" style="position:fixed;inset:0;background:#0009;display:flex;align-items:center;justify-content:center;z-index:30;padding:20px">
+    <div class="card" style="max-width:360px;width:100%"><h2>Versi baru tersedia</h2><p>Perbarui dulu supaya laporan terkirim dengan benar. Isian form disimpan sebagai draf, tetapi foto perlu dipilih lagi.</p>
+    <div class="row"><button class="b" id="v_nanti">Nanti</button><span class="sp"></span><button class="b p" id="v_ya">Perbarui sekarang</button></div></div></div>`);
+  $('v_nanti').onclick = () => { ditunda = baru; $('versi').remove(); };
+  $('v_ya').onclick = async () => {
+    $('v_ya').disabled = true; $('v_ya').textContent = 'Memperbarui…';
+    simpanDrafForm();
+    // Ambil ulang dari server, lewati simpanan browser.
+    try { await Promise.all(BERKAS.map(f => fetch(f, { cache: 'reload' }))); if (window.caches) await caches.delete('lapkeg'); } catch (e) {}
+    location.reload();
+  };
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) cekVersi(); });
+setInterval(cekVersi, 5 * 60 * 1000);
+cekVersi();
+
 render();
 if (!sesi) muatNama();
 if (sesi) muat().catch(e => toast(e.message));
