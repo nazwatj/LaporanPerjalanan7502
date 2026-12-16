@@ -158,9 +158,9 @@ function fotoSama(d, n) {
   });
   for (let i = 0; i < n; i++) {
     if (!foto[i]) continue;
-    const j = foto.slice(0, i).findIndex(f => f && f.h === foto[i].h);
+    const j = foto.slice(0, i).findIndex(f => f && f.sidik === foto[i].sidik);
     if (j >= 0) salah.push(`Foto dokumentasi ${i + 1} sama dengan foto ${j + 1}`);
-    if (lama[foto[i].h]) salah.push(`Foto dokumentasi ${i + 1} sudah pernah dikirim pada laporan ${tgl(lama[foto[i].h]).tgl}`);
+    if (lama[foto[i].sidik]) salah.push(`Foto dokumentasi ${i + 1} sudah pernah dikirim pada laporan ${tgl(lama[foto[i].sidik]).tgl}`);
   }
   return salah;
 }
@@ -169,7 +169,7 @@ async function pilihFoto(i, inp) {
   foto[i] = null;
   if (!file) return;
   box.textContent = 'Memproses foto…';
-  try { foto[i] = await lpComp(file); foto[i].h = await sidik(foto[i].u); box.innerHTML = `<img src="${foto[i].u}" alt="Pratinjau foto ${i + 1}" style="height:96px;border-radius:8px;margin-top:5px">`;
+  try { foto[i] = await lpComp(file); foto[i].sidik = await sidik(foto[i].u); box.innerHTML = `<img src="${foto[i].u}" alt="Pratinjau foto ${i + 1}" style="height:96px;border-radius:8px;margin-top:5px">`;
     const sama = fotoSama(bacaForm(), +D.kegiatan.find(x => x.id === kegId).jumlahFoto || 0);
     if (sama.length) toast(sama[0] + '. Pilih foto lain.'); }
   catch (e) { box.textContent = 'Foto tidak bisa dibaca. Pilih berkas JPG atau PNG.'; }
@@ -230,7 +230,7 @@ function kirim(btn) {
     let s = '';
     for (let i = 0; i < pdf.length; i += 8192) s += String.fromCharCode.apply(null, pdf.subarray(i, i + 8192));
     toast('Mengirim…');
-    d.fotoHash = foto.slice(0, n).map(f => f.h);
+    d.fotoHash = foto.slice(0, n).map(f => f.sidik);
     await api('kirim', { kegiatanId: k.id, tanggal: d.iso, data: JSON.stringify(d), pdf: btoa(s) });
     lsSet(kunciDraf(k.id, d.iso), null); lsSet(kunciDraf(k.id, ''), null);
     D = await api('data'); render();
