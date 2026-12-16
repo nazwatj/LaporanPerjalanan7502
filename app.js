@@ -182,7 +182,10 @@ function vAdmin() {
   if (tab === 'kegiatan') return h + `<button class="b p" onclick="formKeg('')">Tambah kegiatan</button>` +
     (D.kegiatan.map(k => `<div class="card row"><div class="f"><h3>${esc(k.nama)}</h3><div class="mut">${D.petugas.filter(p => p.aktif === '1' && ikut(p, k.id)).length} petugas · ${D.laporan.filter(l => l.kegiatanId === k.id).length} laporan</div></div>
       <span class="tag ${k.aktif === '1' ? 'ok' : ''}">${k.aktif === '1' ? 'Aktif' : 'Nonaktif'}</span><button class="b s" onclick="formKeg('${esc(k.id)}')">Ubah</button></div>`).join('') || '<div class="card mut">Belum ada kegiatan. Tambahkan yang pertama.</div>');
-  if (tab === 'petugas') return h + `<div class="row"><button class="b p" onclick="formPtg('')">Daftarkan petugas</button><button class="b" onclick="formBanyak()">Daftar banyak sekaligus</button></div>` +
+  if (tab === 'petugas') return h + `<div class="row"><button class="b p" onclick="formPtg('')">Daftarkan petugas</button><button class="b" onclick="formBanyak()">Daftar banyak sekaligus</button></div>
+    <div class="row" style="margin-top:8px"><button class="b" onclick="jalan(this,unduhTemplate)">Unduh template</button><label class="b" style="margin:0;color:var(--ink);font-size:inherit">Unggah template<input type="file" accept=".xlsx" hidden onchange="unggahTemplate(this)"></label></div>
+    <div class="card"><b>Daftar Mitra Kepka</b><div class="mut">${(D.kepka || []).length ? D.kepka.length + ' mitra tersimpan, dipakai untuk mencocokkan nama.' : 'Belum ada. Unggah agar nama di template bisa dicocokkan.'}</div>
+    <label class="b s" style="margin-top:8px;color:var(--ink);font-size:13px">${(D.kepka || []).length ? 'Ganti daftar' : 'Unggah daftar'}<input type="file" accept=".xlsx,.csv" hidden onchange="unggahKepka(this)"></label></div>` +
     (D.petugas.map(p => `<div class="card row"><div class="f"><h3>${esc(p.nama)}</h3><div class="mut">${esc(p.jabatan)} · kode <b>${esc(p.kode)}</b></div></div>
       ${p.aktif === '1' ? '' : '<span class="tag">Nonaktif</span>'}<button class="b s" onclick="formPtg('${esc(p.id)}')">Ubah</button></div>`).join('') || '<div class="card mut">Belum ada petugas terdaftar.</div>');
   if (tab === 'laporan') {
@@ -254,6 +257,187 @@ function simpanBanyak(btn) {
   if (!list.length) return toast('Daftar masih kosong');
   if (nm.some((n, i) => nm.indexOf(n) !== i)) return toast('Ada nama yang ditulis dua kali');
   simpan(btn, 'simpanPetugas', { list });
+}
+/* ---------- template Excel petugas ---------- */
+const KOLOM = ['Nama', 'Jabatan', 'Desa asal', 'Kecamatan asal'];
+// Pustaka Excel baru dimuat saat admin membutuhkannya.
+function excel() {
+  if (window.ExcelJS) return Promise.resolve();
+  return new Promise((ok, no) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js';
+    s.onload = ok;
+    s.onerror = () => { s.remove(); no(new Error('Gagal memuat pembaca Excel. Periksa internet lalu coba lagi.')); };
+    document.head.appendChild(s);
+  });
+}
+async function unduhTemplate() {
+  await excel();
+  const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Petugas', { views: [{ state: 'frozen', ySplit: 1 }] });
+  ws.columns = KOLOM.map((header, i) => ({ header, width: [32, 20, 24, 24][i], style: { numFmt: '@' } }));
+  ws.getRow(1).eachCell(c => { c.font = { bold: true, color: { argb: 'FFF0C14B' } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF17171A' } }; });
+  const p = wb.addWorksheet('Petunjuk');
+  p.getColumn(1).width = 80;
+  ['Isi tab Petugas mulai baris 2, satu orang per baris.', 'Jangan mengubah urutan kolom.', 'Simpan, lalu di aplikasi klik Unggah template.', 'Contoh: Nama Petugas | PPL | Huntu | Batudaa'].forEach(t => p.addRow([t]));
+  const kepka = D.kepka || [];
+  if (kepka.length) {
+    const k = wb.addWorksheet('Mitra Kepka');
+    k.columns = KOLOM.map((header, i) => ({ header, width: [34, 34, 24, 24][i] }));
+    kepka.forEach(m => k.addRow([m.nama, m.jabatan, m.asalDesa, m.asalKec]));
+  }
+  const isi = await wb.xlsx.writeBuffer(), nama = 'Template Petugas.xlsx';
+  const blob = new Blob([isi], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  const dl = window.claude && await window.claude.use('downloads');
+  if (dl) return dl.save({ filename: nama, data: blob });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = nama; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+// Nama disamakan bentuknya: huruf kecil, tanpa tanda baca dan gelar.
+const GELAR = /^(s|a|m)?\.?(pd|e|h|t|kom|sos|ag|si|ip|kep|km|tr|st|sst|amd|md|ap|mm|se|sh|spd|skom|ssi|ssos|skm|mpd|msi|apt)$/;
+const polos = n => n.toLowerCase().split(',')[0].replace(/[^a-z\s.]/g, ' ').split(/[\s.]+/).filter((w, i) => w && !(i > 1 && GELAR.test(w))).join(' ');
+function jarak(a, b) {
+  let p = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const c = [i];
+    for (let j = 1; j <= b.length; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    p = c;
+  }
+  return p[b.length];
+}
+// Nilai 0..1. Juga mengenali nama yang disingkat atau hanya ditulis sebagian.
+function mirip(a, b) {
+  if (a === b) return 1;
+  const huruf = 1 - jarak(a.replace(/ /g, ''), b.replace(/ /g, '')) / Math.max(a.replace(/ /g, '').length, b.replace(/ /g, '').length);
+  const [x, y] = [a.split(' '), b.split(' ')].sort((m, n) => m.length - n.length);
+  const sisa = y.slice();
+  const cocok = x.every(w => {
+    const i = sisa.findIndex(v => v === w || (w.length === 1 && v[0] === w) || (w.length > 3 && jarak(w, v) <= 1));
+    return i >= 0 && sisa.splice(i, 1);
+  });
+  return Math.min(0.99, Math.max(huruf, cocok && x.join('').length >= 4 ? 0.8 : 0));
+}
+let antre = [], calon = [];
+function unggahTemplate(inp) {
+  const file = inp.files && inp.files[0];
+  inp.value = '';
+  if (!file) return;
+  jalan(null, async () => {
+    await excel();
+    const wb = new ExcelJS.Workbook();
+    try { await wb.xlsx.load(await file.arrayBuffer()); } catch (e) { throw new Error('Berkas tidak bisa dibaca. Gunakan template .xlsx.'); }
+    const ws = wb.getWorksheet('Petugas') || wb.worksheets[0];
+    if (!ws || !/^nama/i.test(ws.getCell(1, 1).text.trim())) throw new Error('Kolom tidak cocok. Gunakan berkas dari Unduh template.');
+    const baca = sheet => {
+      const hasil = [];
+      sheet.eachRow((row, n) => {
+        const [nama, jabatan, asalDesa, asalKec] = [1, 2, 3, 4].map(i => row.getCell(i).text.trim());
+        if (n > 1 && nama) hasil.push({ nama, jabatan, asalDesa, asalKec });
+      });
+      return hasil;
+    };
+    const wk = wb.getWorksheet('Mitra Kepka');
+    const daftar = (D.kepka || []).length ? D.kepka : (wk ? baca(wk) : []);
+    const kepka = daftar.map(m => Object.assign({ p: polos(m.nama) }, m));
+    calon = baca(ws).map(t => {
+      const p = polos(t.nama);
+      const nilai = kepka.map(m => ({ m, n: mirip(p, m.p) })).filter(c => c.n >= 0.72).sort((a, b) => b.n - a.n);
+      const persis = nilai.filter(c => c.n === 1);
+      return { t, opsi: (persis.length ? persis : nilai.slice(0, 4)).map(c => c.m), pasti: persis.length === 1 };
+    });
+    if (!calon.length) throw new Error('Template masih kosong');
+    periksa(!!kepka.length);
+  });
+}
+/* ---------- daftar Mitra Kepka ---------- */
+function bacaCsv(teks) {
+  const pisah = (teks.split('\n')[0].split(';').length > teks.split('\n')[0].split(',').length) ? ';' : ',';
+  const rows = [[]];
+  let sel = '', kutip = false;
+  for (let i = 0; i < teks.length; i++) {
+    const c = teks[i];
+    if (kutip) { if (c !== '"') sel += c; else if (teks[i + 1] === '"') { sel += c; i++; } else kutip = false; }
+    else if (c === '"') kutip = true;
+    else if (c === pisah) { rows[rows.length - 1].push(sel); sel = ''; }
+    else if (c === '\n') { rows[rows.length - 1].push(sel); sel = ''; rows.push([]); }
+    else if (c !== '\r') sel += c;
+  }
+  rows[rows.length - 1].push(sel);
+  return rows;
+}
+// Menerima template (Nama, Jabatan, Desa asal, Kecamatan asal) maupun ekspor daftar mitra (Nama Lengkap, Posisi, ...).
+function ambilMitra(rows) {
+  const head = (rows[0] || []).map(h => String(h || '').trim().toLowerCase());
+  const kol = re => head.findIndex(h => re.test(h));
+  const iN = kol(/^nama( lengkap)?$/), iJ = kol(/^(jabatan|posisi)$/), iD = kol(/desa/), iK = kol(/kecamatan/), iS = kol(/^status seleksi$/);
+  if (iN < 0) throw new Error('Kolom "Nama" atau "Nama Lengkap" tidak ditemukan di baris pertama');
+  const sel = (r, i) => i < 0 ? '' : String(r[i] || '').trim().replace(/\s+/g, ' ');
+  // "(022) BATU DAA" menjadi "Batu Daa"
+  const wilayah = v => /^\(\d+\)/.test(v) ? v.replace(/^\(\d+\)\s*/, '').toLowerCase().replace(/(^|[\s-])\w/g, h => h.toUpperCase()) : v;
+  const sudah = new Set(), hasil = [];
+  rows.slice(1).forEach(r => {
+    const m = { nama: sel(r, iN), jabatan: sel(r, iJ), asalDesa: wilayah(sel(r, iD)), asalKec: wilayah(sel(r, iK)) };
+    const kunci = [m.nama, m.asalDesa, m.asalKec].join('|').toLowerCase();
+    if (!m.nama || (iS >= 0 && !/^diterima$/i.test(sel(r, iS))) || sudah.has(kunci)) return;
+    sudah.add(kunci); hasil.push(m);
+  });
+  return hasil.sort((a, b) => a.nama.localeCompare(b.nama));
+}
+let mitraBaru = [];
+function unggahKepka(inp) {
+  const file = inp.files && inp.files[0];
+  inp.value = '';
+  if (!file) return;
+  jalan(null, async () => {
+    let rows = [];
+    if (/\.csv$/i.test(file.name)) rows = bacaCsv((await file.text()).replace(/^\uFEFF/, ''));
+    else {
+      await excel();
+      const wb = new ExcelJS.Workbook();
+      try { await wb.xlsx.load(await file.arrayBuffer()); } catch (e) { throw new Error('Berkas tidak bisa dibaca. Gunakan .xlsx atau .csv.'); }
+      const ws = wb.getWorksheet('Mitra Kepka') || wb.worksheets[0];
+      ws.eachRow(row => rows.push(Array.from({ length: ws.columnCount }, (_, i) => row.getCell(i + 1).text)));
+    }
+    mitraBaru = ambilMitra(rows);
+    if (!mitraBaru.length) throw new Error('Tidak ada nama mitra di berkas itu');
+    modal(`<h2>Ganti daftar Mitra Kepka</h2><p>${mitraBaru.length} mitra akan menggantikan ${(D.kepka || []).length} mitra yang tersimpan. Petugas yang sudah terdaftar tidak berubah.</p>
+    ${mitraBaru.slice(0, 5).map(m => `<div class="card"><b>${esc(m.nama)}</b><div class="mut">${esc(m.jabatan)} · ${esc(asalPetugas(m))}</div></div>`).join('')}
+    <div class="mut">Menampilkan ${Math.min(5, mitraBaru.length)} pertama.</div>${aksiBawah("simpan(this,'simpanKepka',{list:mitraBaru})")}`);
+  });
+}
+function periksa(adaKepka) {
+  const ket = m => esc(m.nama) + ' · ' + esc(asalPetugas(m));
+  const ragu = calon.filter(c => !c.pasti && c.opsi.length).length;
+  const baris = calon.map((c, i) => {
+    let isi;
+    if (c.pasti) isi = `<span class="tag ok">Mitra Kepka</span><div class="mut">${ket(c.opsi[0])}</div>`;
+    else if (c.opsi.length) isi = `<span class="tag w">Nama berbeda, pilih</span><select class="pilih" data-i="${i}" style="margin-top:6px"><option value="">Yang dimaksud siapa?</option>${c.opsi.map((m, j) => `<option value="${j}">Kepka: ${ket(m)}</option>`).join('')}<option value="baru">Mitra baru: ${esc(c.t.nama)}</option></select>`;
+    else isi = adaKepka ? '<span class="tag">Mitra baru</span>' : '';
+    return `<div class="card"><b>${esc(c.t.nama)}</b> ${isi}</div>`;
+  }).join('');
+  modal(`<h2>Periksa sebelum disimpan</h2><div class="mut">${calon.length} nama di template${ragu ? ', ' + ragu + ' perlu Anda pilih' : ''}.</div>
+  ${adaKepka ? '' : '<div class="flag">Daftar Mitra Kepka belum ada, jadi nama tidak dicocokkan. Unggah dulu lewat tombol Unggah daftar.</div>'}
+  ${baris}${aksiBawah('simpanTemplate(this)')}`);
+}
+function simpanTemplate(btn) {
+  const pilih = {};
+  document.querySelectorAll('.pilih').forEach(e => pilih[e.dataset.i] = e.value);
+  if (Object.values(pilih).includes('')) return toast('Masih ada nama yang belum dipilih');
+  const ada = new Set(D.petugas.map(p => polos(p.nama))), lewati = [];
+  antre = [];
+  calon.forEach((c, i) => {
+    const m = c.pasti ? c.opsi[0] : (pilih[i] !== undefined && pilih[i] !== 'baru' ? c.opsi[+pilih[i]] : null);
+    const nama = m ? m.nama : c.t.nama, kunci = polos(nama) || nama.toLowerCase();
+    if (ada.has(kunci)) return lewati.push(nama);
+    ada.add(kunci);
+    antre.push({ id: '', nama, jabatan: c.t.jabatan || (m && m.jabatan) || '', asalDesa: c.t.asalDesa || (m && m.asalDesa) || '', asalKec: c.t.asalKec || (m && m.asalKec) || '', kode: '', kegiatan: '', aktif: '1' });
+  });
+  if (!antre.length) return toast('Semua nama sudah terdaftar');
+  jalan(btn, async () => {
+    await api('simpanPetugas', { list: antre });
+    tutup(); D = await api('data'); render();
+    toast(antre.length + ' petugas tersimpan' + (lewati.length ? ', dilewati karena sudah terdaftar: ' + lewati.join(', ') : ''));
+  });
 }
 function gantiPw(btn) {
   if (val('pw1') !== val('pw2')) return toast('Kedua password tidak sama');
