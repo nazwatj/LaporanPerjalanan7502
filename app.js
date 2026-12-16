@@ -109,10 +109,15 @@ function vPetugas() {
 function barisUraian(r, i, semua, tampil) {
   if (!tampil) {
     const judul = i === 0 ? 'Berangkat' : i === semua.length - 1 ? 'Pulang' : 'Pelaksanaan' + (semua.length > 3 ? ' ' + i : '');
-    return `<div class="uk"><b>${judul}</b><div class="row"><div class="f"><label>Jam mulai</label><input type="time" class="um" value="${esc(r.mulai)}"></div><div class="f"><label>Jam selesai</label><input type="time" class="us" value="${esc(r.selesai)}"></div></div><input type="hidden" class="ut" value="${esc(r.teks)}"></div>`;
+    return `<div class="uk"><b>${judul}</b><div class="row"><div class="f"><label>Jam mulai${i ? ' (otomatis)' : ''}</label><input type="time" class="um" value="${esc(i ? semua[i - 1].selesai : r.mulai)}"${i ? ' readonly tabindex="-1" style="background:#f1eee6;pointer-events:none"' : ''}></div><div class="f"><label>Jam selesai</label><input type="time" class="us" value="${esc(r.selesai)}" oninput="sambungJam()" onchange="sambungJam()"></div></div><input type="hidden" class="ut" value="${esc(r.teks)}"></div>`;
   }
   return `<div class="uk"><div class="row"><div class="f"><label>Jam mulai</label><input type="time" class="um" value="${esc(r.mulai)}"></div><div class="f"><label>Jam selesai</label><input type="time" class="us" value="${esc(r.selesai)}"></div></div>
   <label>Uraian kegiatan</label><textarea class="ut">${esc(r.teks)}</textarea><button type="button" class="b s d" onclick="this.parentNode.remove()">Hapus baris</button></div>`;
+}
+// Jam mulai tiap bagian (selain Berangkat) = jam selesai bagian sebelumnya.
+function sambungJam() {
+  const um = document.querySelectorAll('.um'), us = document.querySelectorAll('.us');
+  um.forEach((e, i) => { if (e.readOnly) e.value = us[i - 1].value; });
 }
 // Desa dan kecamatan disimpan terpisah, digabung untuk kalimat laporan.
 const asalPetugas = p => [[p.asalDesa, /^(desa|kelurahan|kampung)\s/i, 'Desa '], [p.asalKec, /^(kecamatan|distrik)\s/i, 'Kecamatan ']]
@@ -128,7 +133,7 @@ function formLaporan(iso) {
   const n = +k.jumlahFoto || 0, baku = lines(k.uraian);
   // Selalu pakai kalimat terbaru dari admin; jam yang sudah diisi tetap dipertahankan.
   const uraian = baku.length ? baku.map((t, i) => Object.assign({ mulai: '', selesai: '' }, d.uraian[i], { teks: t })) : d.uraian;
-  modal(`<button type="button" class="b s" style="position:sticky;top:-8px;z-index:1" onclick="history.back()">← Kembali</button><h2 style="margin-top:8px">${esc(k.nama)}</h2><div class="mut">Semua kolom wajib diisi kecuali saran. Kalimat uraian di PDF terisi otomatis.</div>
+  modal(`<div style="position:sticky;top:-18px;z-index:1;background:#fff;margin:-18px -18px 8px;padding:12px 18px;border-bottom:1px solid var(--line)"><button type="button" class="b s" onclick="history.back()">← Kembali</button></div><h2>${esc(k.nama)}</h2><div class="mut">Semua kolom wajib diisi kecuali saran. Kalimat uraian di PDF terisi otomatis.</div>
   <label>Tanggal tugas</label><input type="date" id="f_iso" value="${esc(d.iso)}">
   <label>Nama</label><input id="f_nama" value="${esc(me.nama)}" readonly>
   <label>Jabatan</label><input id="f_jabatan" value="${esc(d.jabatan)}">
