@@ -186,7 +186,7 @@ function vAdmin() {
     <div class="row" style="margin-top:8px"><button class="b" onclick="jalan(this,unduhTemplate)">Unduh template</button><label class="b" style="margin:0;color:var(--ink);font-size:inherit">Unggah template<input type="file" accept=".xlsx" hidden onchange="unggahTemplate(this)"></label></div>
     <div class="card"><b>Daftar Mitra Kepka</b><div class="mut">${(D.kepka || []).length ? D.kepka.length + ' mitra tersimpan, dipakai untuk mencocokkan nama.' : 'Belum ada. Unggah agar nama di template bisa dicocokkan.'}</div>
     <label class="b s" style="margin-top:8px;color:var(--ink);font-size:13px">${(D.kepka || []).length ? 'Ganti daftar' : 'Unggah daftar'}<input type="file" accept=".xlsx,.csv" hidden onchange="unggahKepka(this)"></label></div>` +
-    (D.petugas.map(p => `<div class="card row"><div class="f"><h3>${esc(p.nama)}</h3><div class="mut">${esc(p.jabatan)} · kode <b>${esc(p.kode)}</b></div></div>
+    (D.petugas.map(p => `<div class="card row"><div class="f"><h3>${esc(p.nama)}</h3><div class="mut">${esc(p.jabatan)} · kode <b>${esc(p.kode)}</b></div><div class="mut">Ikut: ${esc(namaKeg(p.kegiatan))}</div></div>
       ${p.aktif === '1' ? '' : '<span class="tag">Nonaktif</span>'}<button class="b s" onclick="formPtg('${esc(p.id)}')">Ubah</button></div>`).join('') || '<div class="card mut">Belum ada petugas terdaftar.</div>');
   if (tab === 'laporan') {
     if (!D.kegiatan.some(k => k.id === fKeg)) fKeg = D.kegiatan.length ? D.kegiatan[0].id : '';
@@ -200,6 +200,7 @@ function vAdmin() {
   return h + `<div class="card"><h3>Ganti password admin</h3><label>Password baru (minimal 8 karakter)</label><input type="password" id="pw1" autocomplete="new-password"><label>Ulangi password baru</label><input type="password" id="pw2" autocomplete="new-password">
     <button class="b p" style="margin-top:12px" onclick="gantiPw(this)">Simpan password</button></div>`;
 }
+const namaKeg = ids => !ids ? 'semua kegiatan' : D.kegiatan.filter(k => ids.split(',').includes(k.id)).map(k => k.nama).join('; ') || '-';
 const ikut = (p, id) => !p.kegiatan || p.kegiatan.split(',').includes(id);
 const aksiBawah = (simpan, hapus) => `<div class="row" style="margin-top:14px">${hapus ? `<button class="b d" onclick="${hapus}">Hapus</button>` : ''}<span class="sp"></span><button class="b" onclick="tutup()">Batal</button><button class="b p" onclick="${simpan}">Simpan</button></div>`;
 const simpan = (btn, a, b) => jalan(btn, async () => { await api(a, b); tutup(); D = await api('data'); render(); toast('Tersimpan'); });
@@ -274,11 +275,17 @@ function excel() {
 async function unduhTemplate() {
   await excel();
   const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Petugas', { views: [{ state: 'frozen', ySplit: 1 }] });
-  ws.columns = KOLOM.map((header, i) => ({ header, width: [32, 20, 24, 24][i], style: { numFmt: '@' } }));
+  ws.columns = KOLOM.concat('Kegiatan').map((header, i) => ({ header, width: [32, 20, 24, 24, 44][i], style: { numFmt: '@' } }));
+  const kg = wb.addWorksheet('Kegiatan');
+  kg.getColumn(1).width = 60;
+  D.kegiatan.filter(k => k.aktif === '1').forEach(k => kg.addRow([k.nama]));
+  const jumlahKeg = D.kegiatan.filter(k => k.aktif === '1').length;
+  // Pilihan turun di kolom Kegiatan. Lebih dari satu kegiatan boleh diketik, dipisah titik koma.
+  if (jumlahKeg) for (let r = 2; r <= 300; r++) ws.getCell(r, 5).dataValidation = { type: 'list', allowBlank: true, showErrorMessage: false, formulae: ['Kegiatan!$A$1:$A$' + jumlahKeg] };
   ws.getRow(1).eachCell(c => { c.font = { bold: true, color: { argb: 'FFF0C14B' } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF17171A' } }; });
   const p = wb.addWorksheet('Petunjuk');
   p.getColumn(1).width = 80;
-  ['Isi tab Petugas mulai baris 2, satu orang per baris.', 'Jangan mengubah urutan kolom.', 'Simpan, lalu di aplikasi klik Unggah template.', 'Contoh: Nama Petugas | PPL | Huntu | Batudaa'].forEach(t => p.addRow([t]));
+  ['Isi tab Petugas mulai baris 2, satu orang per baris.', 'Jangan mengubah urutan kolom.', 'Kolom Kegiatan: pilih dari daftar. Lebih dari satu dipisah titik koma (;). Kosong = semua kegiatan.', 'Simpan, lalu di aplikasi klik Unggah template.', 'Contoh: Nama Petugas | PPL | Huntu | Batudaa'].forEach(t => p.addRow([t]));
   const kepka = D.kepka || [];
   if (kepka.length) {
     const k = wb.addWorksheet('Mitra Kepka');
@@ -339,7 +346,19 @@ function unggahTemplate(inp) {
     const wk = wb.getWorksheet('Mitra Kepka');
     const daftar = (D.kepka || []).length ? D.kepka : (wk ? baca(wk) : []);
     const kepka = daftar.map(m => Object.assign({ p: polos(m.nama) }, m));
-    calon = baca(ws).map(t => {
+    const kegiatanBaris = [];
+    const asing = new Set();
+    ws.eachRow((row, n) => {
+      if (n === 1 || !row.getCell(1).text.trim()) return;
+      const sel = /^kegiatan/i.test(ws.getCell(1, 5).text.trim()) ? row.getCell(5).text.trim() : '';
+      // Cocokkan nama utuh dulu, supaya nama kegiatan yang memuat titik koma tetap dikenali.
+      const cari = x => D.kegiatan.find(k => k.nama.trim().toLowerCase() === x.toLowerCase());
+      const bagian = !sel ? [] : cari(sel) ? [sel] : sel.split(';').map(x => x.trim()).filter(Boolean);
+      kegiatanBaris.push(bagian.map(x => { const k = cari(x); if (!k) asing.add(x); return k && k.id; }).filter(Boolean));
+    });
+    if (asing.size) throw new Error('Kegiatan tidak dikenal: ' + [...asing].join(', ') + '. Samakan dengan nama di menu Kegiatan.');
+    calon = baca(ws).map((t, i) => {
+      t.keg = kegiatanBaris[i];
       const p = polos(t.nama);
       const nilai = kepka.map(m => ({ m, n: mirip(p, m.p) })).filter(c => c.n >= 0.72).sort((a, b) => b.n - a.n);
       const persis = nilai.filter(c => c.n === 1);
@@ -413,7 +432,7 @@ function periksa(adaKepka) {
     if (c.pasti) isi = `<span class="tag ok">Mitra Kepka</span><div class="mut">${ket(c.opsi[0])}</div>`;
     else if (c.opsi.length) isi = `<span class="tag w">Nama berbeda, pilih</span><select class="pilih" data-i="${i}" style="margin-top:6px"><option value="">Yang dimaksud siapa?</option>${c.opsi.map((m, j) => `<option value="${j}">Kepka: ${ket(m)}</option>`).join('')}<option value="baru">Mitra baru: ${esc(c.t.nama)}</option></select>`;
     else isi = adaKepka ? '<span class="tag">Mitra baru</span>' : '';
-    return `<div class="card"><b>${esc(c.t.nama)}</b> ${isi}</div>`;
+    return `<div class="card"><b>${esc(c.t.nama)}</b> ${isi}<div class="mut">Kegiatan: ${esc(namaKeg(c.t.keg.join(',')))}</div></div>`;
   }).join('');
   modal(`<h2>Periksa sebelum disimpan</h2><div class="mut">${calon.length} nama di template${ragu ? ', ' + ragu + ' perlu Anda pilih' : ''}.</div>
   ${adaKepka ? '' : '<div class="flag">Daftar Mitra Kepka belum ada, jadi nama tidak dicocokkan. Unggah dulu lewat tombol Unggah daftar.</div>'}
@@ -423,20 +442,27 @@ function simpanTemplate(btn) {
   const pilih = {};
   document.querySelectorAll('.pilih').forEach(e => pilih[e.dataset.i] = e.value);
   if (Object.values(pilih).includes('')) return toast('Masih ada nama yang belum dipilih');
-  const ada = new Set(D.petugas.map(p => polos(p.nama))), lewati = [];
-  antre = [];
+  // Nama yang sudah terdaftar tidak dibuat dua kali; kegiatannya saja yang ditambah.
+  const daftar = new Map(D.petugas.map(p => [polos(p.nama) || p.nama.toLowerCase(), p])), baru = new Map(), lewati = [];
+  const gabung = (lama, tambah) => !lama || !tambah.length ? '' : [...new Set(lama.split(',').concat(tambah))].join(',');
   calon.forEach((c, i) => {
     const m = c.pasti ? c.opsi[0] : (pilih[i] !== undefined && pilih[i] !== 'baru' ? c.opsi[+pilih[i]] : null);
     const nama = m ? m.nama : c.t.nama, kunci = polos(nama) || nama.toLowerCase();
-    if (ada.has(kunci)) return lewati.push(nama);
-    ada.add(kunci);
-    antre.push({ id: '', nama, jabatan: c.t.jabatan || (m && m.jabatan) || '', asalDesa: c.t.asalDesa || (m && m.asalDesa) || '', asalKec: c.t.asalKec || (m && m.asalKec) || '', kode: '', kegiatan: '', aktif: '1' });
+    if (baru.has(kunci)) { const x = baru.get(kunci); x.kegiatan = gabung(x.kegiatan, c.t.keg); return; }
+    const p = daftar.get(kunci);
+    if (p) {
+      const kegiatan = c.t.keg.length && p.kegiatan ? gabung(p.kegiatan, c.t.keg) : p.kegiatan;
+      if (kegiatan === p.kegiatan) return lewati.push(p.nama);
+      return baru.set(kunci, Object.assign({}, p, { kegiatan }));
+    }
+    baru.set(kunci, { id: '', nama, jabatan: c.t.jabatan || (m && m.jabatan) || '', asalDesa: c.t.asalDesa || (m && m.asalDesa) || '', asalKec: c.t.asalKec || (m && m.asalKec) || '', kode: '', kegiatan: c.t.keg.join(','), aktif: '1' });
   });
-  if (!antre.length) return toast('Semua nama sudah terdaftar');
+  antre = [...baru.values()];
+  if (!antre.length) return toast('Tidak ada yang berubah: semua sudah terdaftar di kegiatan itu');
   jalan(btn, async () => {
     await api('simpanPetugas', { list: antre });
     tutup(); D = await api('data'); render();
-    toast(antre.length + ' petugas tersimpan' + (lewati.length ? ', dilewati karena sudah terdaftar: ' + lewati.join(', ') : ''));
+    toast(antre.length + ' petugas tersimpan' + (lewati.length ? ', tidak berubah: ' + lewati.join(', ') : ''));
   });
 }
 function gantiPw(btn) {
