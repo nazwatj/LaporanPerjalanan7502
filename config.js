@@ -1,4 +1,3 @@
-// Tempel alamat Web App Apps Script di antara tanda kutip (diakhiri /exec).
-// Selama kosong, aplikasi berjalan dalam MODE DEMO (data hanya tersimpan di perangkat ini).
-window.API_URL = '';
-window.INSTANSI = 'Badan Pusat Statistik';
+// Alamat Web App Apps Script (diakhiri /exec). Kalau dikosongkan, aplikasi berjalan dalam MODE DEMO.
+window.API_URL = 'https://script.google.com/macros/s/AKfycbyCvAoHjq2i8tpvL32GAVGmrC68mIlpVLNRpqzGEmaPs2700rce3g9oPlbhx2kp2O3xBg/exec';
+window.INSTANSI = 'BPS Kabupaten Gorontalo';
