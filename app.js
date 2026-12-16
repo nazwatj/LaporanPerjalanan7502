@@ -1,0 +1,266 @@
+const DEMO = !window.API_URL;
+const HARI = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+const BLN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+const $ = id => document.getElementById(id);
+const val = id => ($(id) ? $(id).value.trim() : '');
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const lines = s => String(s || '').split('\n').map(x => x.trim()).filter(Boolean);
+const tgl = iso => { const d = new Date(iso + 'T00:00:00'); return { hari: HARI[d.getDay()], tgl: d.getDate() + ' ' + BLN[d.getMonth()] + ' ' + d.getFullYear() }; };
+const hariIni = () => { const d = new Date(), p = n => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); };
+const lsGet = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
+const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+
+let sesi = lsGet('lapkeg-sesi'), D = null, tab = 'kegiatan', kegId = '', fKeg = '', fTgl = '', foto = [], pdfUrl = '';
+
+function toast(m) { const t = $('toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', 4000); }
+function modal(h) { $('mb').innerHTML = h; $('modal').style.display = 'flex'; }
+function tutup() { $('modal').style.display = 'none'; }
+
+async function api(a, b) {
+  const q = Object.assign({ a, t: sesi && sesi.t }, b);
+  let r;
+  if (DEMO) r = demoApi(q);
+  else {
+    try { r = await (await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(q) })).json(); }
+    catch (e) { throw new Error('Tidak bisa menghubungi server. Periksa internet lalu coba lagi.'); }
+  }
+  if (!r.ok) {
+    if (r.err === 'SESI') { keluar(); throw new Error('Sesi habis, silakan masuk lagi.'); }
+    throw new Error(r.err);
+  }
+  return r;
+}
+// Semua tombol aksi lewat sini: cegah klik ganda dan tampilkan pesan galat.
+async function jalan(btn, fn) {
+  if (btn) btn.disabled = true;
+  try { await fn(); } catch (e) { toast(e.message); }
+  if (btn) btn.disabled = false;
+}
+async function muat() { D = await api('data'); render(); }
+function keluar() { sesi = null; D = null; kegId = ''; lsSet('lapkeg-sesi', null); tutup(); render(); }
+
+/* ---------- masuk ---------- */
+let peran = 'petugas';
+function vMasuk() {
+  const adm = peran === 'admin';
+  return `<div class="card" style="margin-top:22px"><h2>Masuk</h2>
+  <div class="tabs"><button class="${adm ? '' : 'on'}" onclick="peran='petugas';render()">Petugas</button><button class="${adm ? 'on' : ''}" onclick="peran='admin';render()">Admin</button></div>
+  <form onsubmit="event.preventDefault();masuk(this.querySelector('button'))">
+  ${adm ? '' : '<label for="ln">Nama lengkap</label><input id="ln" autocomplete="username">'}
+  <label for="lk">${adm ? 'Password admin' : 'Kode petugas (5 digit)'}</label><input id="lk" type="password" autocomplete="current-password" ${adm ? '' : 'inputmode="numeric"'}>
+  <button class="b p" style="width:100%;margin-top:14px">Masuk</button></form></div>
+  ${DEMO ? '<div class="flag"><b>Mode demo.</b> Data hanya tersimpan di perangkat ini. Admin: password <b>admin123</b>. Petugas: <b>Petugas Contoh</b>, kode <b>12345</b>.</div>' : ''}`;
+}
+function masuk(btn) {
+  jalan(btn, async () => {
+    const r = await api('login', { role: peran, nama: val('ln'), kode: val('lk') });
+    sesi = { t: r.t, role: r.role, nama: r.nama }; lsSet('lapkeg-sesi', sesi);
+    tab = 'kegiatan'; await muat();
+  });
+}
+
+function render() {
+  if (!sesi) { $('app').innerHTML = vMasuk(); return; }
+  const top = `<div class="bar"><span><b>${esc(sesi.nama)}</b> · ${sesi.role === 'admin' ? 'Admin' : 'Petugas'}</span><span class="sp"></span><button class="b s" onclick="jalan(this,muat)">Muat ulang</button><button class="b s" onclick="keluar()">Keluar</button></div>`;
+  if (!D) { $('app').innerHTML = top + '<div class="card mut">Memuat data…</div>'; return; }
+  $('app').innerHTML = top + (sesi.role === 'admin' ? vAdmin() : vPetugas());
+}
+
+/* ---------- petugas ---------- */
+const kunciDraf = (k, t) => 'lapkeg-draf|' + D.saya.id + '|' + k + '|' + t;
+function vPetugas() {
+  const k = D.kegiatan.find(x => x.id === kegId);
+  if (!k) {
+    return `<div class="card"><h2>Pilih kegiatan</h2><div class="mut">Hanya kegiatan aktif yang Anda ikuti yang tampil.</div></div>` +
+      (D.kegiatan.map(x => `<div class="card row"><div class="f"><h3>${esc(x.nama)}</h3><div class="mut">${D.laporan.filter(l => l.kegiatanId === x.id).length} laporan terkirim</div></div><button class="b p" onclick="kegId='${esc(x.id)}';render()">Pilih</button></div>`).join('') ||
+        '<div class="card mut">Belum ada kegiatan untuk Anda. Hubungi admin.</div>');
+  }
+  const lap = D.laporan.filter(l => l.kegiatanId === k.id).sort((a, b) => b.tanggal.localeCompare(a.tanggal));
+  return `<button class="b s" onclick="kegId='';render()">← Kegiatan lain</button>
+  <div class="card"><h2>${esc(k.nama)}</h2><div class="mut">Satu laporan per tanggal tugas.</div><button class="b p" style="margin-top:10px" onclick="formLaporan('')">Isi laporan</button></div>` +
+    (lap.map(l => { const t = tgl(l.tanggal); return `<div class="card row"><div class="f"><b>${t.hari}, ${t.tgl}</b><div class="mut">Dikirim ${esc(l.dikirim)}</div></div><span class="tag ok">Terkirim</span><button class="b s" onclick="formLaporan('${esc(l.tanggal)}')">Ubah</button></div>`; }).join('') ||
+      '<div class="card mut">Belum ada laporan untuk kegiatan ini.</div>');
+}
+
+function barisUraian(r) {
+  return `<div class="uk"><div class="row"><div class="f"><label>Jam mulai</label><input type="time" class="um" value="${esc(r.mulai)}"></div><div class="f"><label>Jam selesai</label><input type="time" class="us" value="${esc(r.selesai)}"></div></div>
+  <label>Uraian kegiatan</label><textarea class="ut">${esc(r.teks)}</textarea><button type="button" class="b s d" onclick="this.parentNode.remove()">Hapus baris</button></div>`;
+}
+// Desa dan kecamatan disimpan terpisah, digabung untuk kalimat laporan.
+const asalPetugas = p => [[p.asalDesa, /^(desa|kelurahan|kampung)\s/i, 'Desa '], [p.asalKec, /^(kecamatan|distrik)\s/i, 'Kecamatan ']]
+  .filter(a => a[0]).map(([v, ada, awalan]) => ada.test(v) ? v : awalan + v).join(', ');
+function formLaporan(iso) {
+  const k = D.kegiatan.find(x => x.id === kegId), me = D.saya;
+  const sent = D.laporan.find(l => l.kegiatanId === k.id && l.tanggal === iso);
+  const d = (iso && lsGet(kunciDraf(k.id, iso))) || (sent && JSON.parse(sent.data)) || lsGet(kunciDraf(k.id, '')) || {
+    iso: iso || hariIni(), nama: me.nama, jabatan: me.jabatan, asal: asalPetugas(me), fields: {}, saran: '',
+    uraian: (lines(k.uraian).length ? lines(k.uraian) : ['']).map(t => ({ mulai: '', selesai: '', teks: t }))
+  };
+  foto = [];
+  const n = +k.jumlahFoto || 0;
+  modal(`<h2>${esc(k.nama)}</h2><div class="mut">Semua kolom wajib diisi kecuali saran. Tulisan dalam {kurung} terisi otomatis dari kolom di atas saat dikirim.</div>
+  <label>Tanggal tugas</label><input type="date" id="f_iso" value="${esc(d.iso)}">
+  <label>Nama</label><input id="f_nama" value="${esc(me.nama)}" readonly>
+  <label>Jabatan</label><input id="f_jabatan" value="${esc(d.jabatan)}">
+  <label>Berangkat dari (alamat asal)</label><input id="f_asal" value="${esc(d.asal)}">
+  ${lines(k.fields).map(f => `<label>${esc(f)}</label><input class="fx" data-f="${esc(f)}" value="${esc(d.fields[f])}">`).join('')}
+  <div id="urs">${d.uraian.map(barisUraian).join('')}</div>
+  <button type="button" class="b s" style="margin-top:8px" onclick="$('urs').insertAdjacentHTML('beforeend',barisUraian({}))">Tambah baris uraian</button>
+  <label>Saran/Masukan (kendala dan solusi)</label><textarea id="f_saran">${esc(d.saran)}</textarea>
+  ${Array.from({ length: n }, (_, i) => `<label>Foto dokumentasi ${i + 1}</label><input type="file" accept="image/*" onchange="pilihFoto(${i},this)"><div id="ft${i}"></div>`).join('')}
+  ${sent ? '<div class="flag">Tanggal ini sudah terkirim. Mengirim ulang mengganti PDF sebelumnya, dan foto perlu dipilih lagi.</div>' : ''}
+  <div class="row" style="margin-top:14px"><button class="b" onclick="draf()">Simpan draf</button><span class="sp"></span><button class="b" onclick="tutup()">Batal</button><button class="b p" onclick="kirim(this)">Kirim laporan</button></div>`);
+}
+async function pilihFoto(i, inp) {
+  const file = inp.files && inp.files[0], box = $('ft' + i);
+  foto[i] = null;
+  if (!file) return;
+  box.textContent = 'Memproses foto…';
+  try { foto[i] = await lpComp(file); box.innerHTML = `<img src="${foto[i].u}" alt="Pratinjau foto ${i + 1}" style="height:96px;border-radius:8px;margin-top:5px">`; }
+  catch (e) { box.textContent = 'Foto tidak bisa dibaca. Pilih berkas JPG atau PNG.'; }
+}
+function bacaForm() {
+  const fields = {};
+  document.querySelectorAll('.fx').forEach(e => fields[e.dataset.f] = e.value.trim());
+  const uraian = [...document.querySelectorAll('.uk')].map(e => ({ mulai: e.querySelector('.um').value, selesai: e.querySelector('.us').value, teks: e.querySelector('.ut').value.trim() }));
+  return { iso: val('f_iso'), nama: val('f_nama'), jabatan: val('f_jabatan'), asal: val('f_asal'), fields, uraian, saran: val('f_saran') };
+}
+function draf() {
+  const d = bacaForm();
+  if (!d.iso) return toast('Isi tanggal tugas dulu');
+  lsSet(kunciDraf(kegId, d.iso), d); lsSet(kunciDraf(kegId, ''), d); tutup(); toast('Draf disimpan di perangkat ini (foto tidak ikut)');
+}
+// Kolom wilayah digabung jadi satu baris; nama responden hanya tampil di tabel; kolom lain mendapat baris sendiri.
+function identitas(k, d) {
+  const semua = Object.entries(d.fields), wil = /desa|kelurahan|kecamatan|distrik|kampung|dusun|sls|nks|wilayah|blok/i;
+  const w = semua.filter(([a]) => wil.test(a)).map(([a, b]) => a + ': ' + b).join(', ');
+  return [['Nama', d.nama], ['Jabatan', d.jabatan]].concat(w ? [[k.labelWilayah || 'Wilayah Tugas', w]] : [], semua.filter(([a]) => !wil.test(a) && !/responden/i.test(a)));
+}
+// "Identifikasi ...", "Pendataan ...", dst. diambil dari nama kegiatan; selain itu dianggap pendataan.
+const jenisKerja = nama => ((nama.match(/identifikasi|pendataan|pemutakhiran|pencacahan|pemeriksaan|pengawasan/i) || ['pendataan'])[0]).toLowerCase();
+function kirim(btn) {
+  jalan(btn, async () => {
+    const k = D.kegiatan.find(x => x.id === kegId), d = bacaForm(), n = +k.jumlahFoto || 0;
+    const kurang = !d.iso ? 'Tanggal tugas' : !d.jabatan ? 'Jabatan' : !d.asal ? 'Alamat asal' : Object.keys(d.fields).find(f => !d.fields[f]);
+    if (kurang) throw new Error(kurang + ' belum diisi');
+    if (!d.uraian.length || d.uraian.some(r => !r.mulai || !r.selesai || !r.teks)) throw new Error('Lengkapi jam dan uraian di setiap baris');
+    for (let i = 0; i < n; i++) if (!foto[i]) throw new Error('Foto dokumentasi ' + (i + 1) + ' belum dipilih');
+    const vars = Object.assign({ nama: d.nama, asal: d.asal, kegiatan: k.nama, jenis: jenisKerja(k.nama) }, d.fields);
+    const isi = s => s.replace(/\{([^{}]+)\}/g, (m, x) => vars[x.trim()] !== undefined ? vars[x.trim()] : m);
+    const t = tgl(d.iso);
+    const pdf = lpBuild({
+      judul1: 'Laporan Perjalanan', judul2: k.nama, hari: t.hari, tgl: t.tgl, saran: d.saran,
+      identitas: identitas(k, d),
+      uraian: d.uraian.map(r => ({ jam: r.mulai + ' - ' + r.selesai, teks: isi(r.teks) }))
+    }, foto.slice(0, n));
+    let s = '';
+    for (let i = 0; i < pdf.length; i += 8192) s += String.fromCharCode.apply(null, pdf.subarray(i, i + 8192));
+    toast('Mengirim…');
+    await api('kirim', { kegiatanId: k.id, tanggal: d.iso, data: JSON.stringify(d), pdf: btoa(s) });
+    lsSet(kunciDraf(k.id, d.iso), null); lsSet(kunciDraf(k.id, ''), null);
+    D = await api('data'); render();
+    URL.revokeObjectURL(pdfUrl);
+    pdfUrl = URL.createObjectURL(new Blob([pdf], { type: 'application/pdf' }));
+    window.pdfTerakhir = { bytes: pdf, nama: d.iso + ' - ' + d.nama + '.pdf' };
+    modal(`<h2>Laporan terkirim</h2><p>${DEMO ? 'Ini mode demo, jadi PDF tidak dikirim ke Drive.' : 'PDF sudah tersimpan di Google Drive admin.'}</p><div class="row"><button class="b p" onclick="unduh()">Unduh salinan PDF</button><span class="sp"></span><button class="b" onclick="tutup()">Tutup</button></div>`);
+    $('toast').style.display = 'none';
+  });
+}
+async function unduh() {
+  const p = window.pdfTerakhir;
+  try {
+    const dl = window.claude && await window.claude.use('downloads');
+    if (dl) { await dl.save({ filename: p.nama, data: new Blob([p.bytes], { type: 'application/pdf' }) }); return; }
+  } catch (e) { return toast('Unduhan dibatalkan atau tidak tersedia.'); }
+  const a = document.createElement('a'); a.href = pdfUrl; a.download = p.nama; a.click();
+}
+
+/* ---------- admin ---------- */
+function vAdmin() {
+  const T = [['kegiatan', 'Kegiatan'], ['petugas', 'Petugas'], ['laporan', 'Laporan'], ['atur', 'Pengaturan']];
+  const h = `<div class="tabs">${T.map(t => `<button class="${tab === t[0] ? 'on' : ''}" onclick="tab='${t[0]}';render()">${t[1]}</button>`).join('')}</div>`;
+  if (tab === 'kegiatan') return h + `<button class="b p" onclick="formKeg('')">Tambah kegiatan</button>` +
+    (D.kegiatan.map(k => `<div class="card row"><div class="f"><h3>${esc(k.nama)}</h3><div class="mut">${D.petugas.filter(p => p.aktif === '1' && ikut(p, k.id)).length} petugas · ${D.laporan.filter(l => l.kegiatanId === k.id).length} laporan</div></div>
+      <span class="tag ${k.aktif === '1' ? 'ok' : ''}">${k.aktif === '1' ? 'Aktif' : 'Nonaktif'}</span><button class="b s" onclick="formKeg('${esc(k.id)}')">Ubah</button></div>`).join('') || '<div class="card mut">Belum ada kegiatan. Tambahkan yang pertama.</div>');
+  if (tab === 'petugas') return h + `<div class="row"><button class="b p" onclick="formPtg('')">Daftarkan petugas</button><button class="b" onclick="formBanyak()">Daftar banyak sekaligus</button></div>` +
+    (D.petugas.map(p => `<div class="card row"><div class="f"><h3>${esc(p.nama)}</h3><div class="mut">${esc(p.jabatan)} · kode <b>${esc(p.kode)}</b></div></div>
+      ${p.aktif === '1' ? '' : '<span class="tag">Nonaktif</span>'}<button class="b s" onclick="formPtg('${esc(p.id)}')">Ubah</button></div>`).join('') || '<div class="card mut">Belum ada petugas terdaftar.</div>');
+  if (tab === 'laporan') {
+    if (!D.kegiatan.some(k => k.id === fKeg)) fKeg = D.kegiatan.length ? D.kegiatan[0].id : '';
+    const L = D.laporan.filter(l => l.kegiatanId === fKeg && (!fTgl || l.tanggal === fTgl)).sort((a, b) => b.tanggal.localeCompare(a.tanggal));
+    const belum = D.petugas.filter(p => p.aktif === '1' && ikut(p, fKeg) && !L.some(l => l.petugasId === p.id));
+    return h + `<div class="card"><div class="row"><div class="f"><label>Kegiatan</label><select onchange="fKeg=this.value;render()">${D.kegiatan.map(k => `<option value="${esc(k.id)}" ${k.id === fKeg ? 'selected' : ''}>${esc(k.nama)}</option>`).join('')}</select></div>
+      <div class="f"><label>Tanggal (kosong = semua)</label><input type="date" value="${esc(fTgl)}" onchange="fTgl=this.value;render()"></div></div></div>
+      <details class="card"><summary><b>Belum mengirim (${belum.length})</b></summary><div class="mut">${belum.map(p => esc(p.nama)).join('<br>') || 'Semua sudah mengirim.'}</div></details>` +
+      (L.map(l => `<div class="card row"><div class="f"><b>${esc(l.nama)}</b><div class="mut">${tgl(l.tanggal).hari}, ${tgl(l.tanggal).tgl} · dikirim ${esc(l.dikirim)}</div></div>${l.url ? `<a class="b s" href="${esc(l.url)}" target="_blank" rel="noopener">Buka PDF</a>` : '<span class="tag">Demo, tanpa berkas</span>'}</div>`).join('') || '<div class="card mut">Belum ada laporan untuk pilihan ini.</div>');
+  }
+  return h + `<div class="card"><h3>Ganti password admin</h3><label>Password baru (minimal 8 karakter)</label><input type="password" id="pw1" autocomplete="new-password"><label>Ulangi password baru</label><input type="password" id="pw2" autocomplete="new-password">
+    <button class="b p" style="margin-top:12px" onclick="gantiPw(this)">Simpan password</button></div>`;
+}
+const ikut = (p, id) => !p.kegiatan || p.kegiatan.split(',').includes(id);
+const aksiBawah = (simpan, hapus) => `<div class="row" style="margin-top:14px">${hapus ? `<button class="b d" onclick="${hapus}">Hapus</button>` : ''}<span class="sp"></span><button class="b" onclick="tutup()">Batal</button><button class="b p" onclick="${simpan}">Simpan</button></div>`;
+const simpan = (btn, a, b) => jalan(btn, async () => { await api(a, b); tutup(); D = await api('data'); render(); toast('Tersimpan'); });
+function hapus(btn, a, id) {
+  if (!btn.dataset.yakin) { btn.dataset.yakin = 1; btn.textContent = 'Klik lagi untuk hapus'; return; }
+  simpan(btn, a, { id });
+}
+
+function formKeg(id) {
+  const k = D.kegiatan.find(x => x.id === id) || { labelWilayah: 'Wilayah Tugas', fields: 'Desa/Kelurahan\nKecamatan\nNama responden pertama\nNama responden kedua', uraian: 'Persiapan lalu berangkat dari {asal} menuju Desa {Desa/Kelurahan}, Kecamatan {Kecamatan}\nMelakukan koordinasi dengan PML dilanjutkan {kegiatan} di desa {Desa/Kelurahan}, diantaranya adalah Responden Pertama a.n {Nama responden pertama} dan Responden Kedua a.n {Nama responden kedua}. Setelah itu dilanjut {jenis} beberapa sampel yang masuk di assignment.\nEvaluasi dan pemeriksaan hasil, lalu pulang ke {asal}', jumlahFoto: '2', aktif: '1' };
+  modal(`<h2>${id ? 'Ubah' : 'Tambah'} kegiatan</h2>
+  <label>Nama kegiatan</label><input id="k_nama" value="${esc(k.nama)}" placeholder="Pendataan Susenas Maret 2027">
+  <div class="mut">Judul PDF: "Laporan Perjalanan", lalu nama kegiatan ini.</div>
+  <label>Label wilayah di PDF</label><input id="k_labelWilayah" value="${esc(k.labelWilayah)}">
+  <label>Kolom isian petugas (satu per baris)</label><textarea id="k_fields">${esc(k.fields)}</textarea>
+  <label>Contoh uraian kegiatan (satu baris tabel per baris)</label><textarea id="k_uraian" placeholder="Berangkat dari {asal} menuju Desa {Desa/Kelurahan}">${esc(k.uraian)}</textarea>
+  <div class="mut">Pakai {asal}, {nama}, {kegiatan} (nama kegiatan), {jenis} (identifikasi/pendataan/dll. dari nama kegiatan), atau {nama kolom} agar terisi otomatis.</div>
+  <label>Jumlah foto dokumentasi</label><select id="k_jumlahFoto">${[0, 1, 2, 3, 4].map(n => `<option ${+k.jumlahFoto === n ? 'selected' : ''}>${n}</option>`).join('')}</select>
+  <label class="cek" style="margin-top:12px"><input type="checkbox" id="k_aktif" ${k.aktif === '1' ? 'checked' : ''}> Aktif (tampil untuk petugas)</label>
+  ${aksiBawah(`simpanKeg(this,'${esc(id)}')`, id ? `hapus(this,'hapusKegiatan','${esc(id)}')` : '')}`);
+}
+function simpanKeg(btn, id) {
+  const k = { id };
+  ['nama', 'labelWilayah', 'fields', 'uraian', 'jumlahFoto'].forEach(f => k[f] = val('k_' + f));
+  k.aktif = $('k_aktif').checked ? '1' : '0';
+  if (!k.nama) return toast('Nama kegiatan wajib diisi');
+  simpan(btn, 'simpanKegiatan', { k });
+}
+
+function formPtg(id) {
+  const p = D.petugas.find(x => x.id === id) || { kegiatan: '', aktif: '1' };
+  modal(`<h2>${id ? 'Ubah' : 'Daftarkan'} petugas</h2>
+  <label>Nama lengkap</label><input id="p_nama" value="${esc(p.nama)}">
+  <label>Jabatan</label><input id="p_jabatan" value="${esc(p.jabatan)}" placeholder="PPL / PML / Organik">
+  <div class="row"><div class="f"><label>Desa/Kelurahan asal</label><input id="p_asalDesa" value="${esc(p.asalDesa)}"></div><div class="f"><label>Kecamatan asal</label><input id="p_asalKec" value="${esc(p.asalKec)}"></div></div>
+  <label>Kode masuk (5 digit, kosongkan agar dibuat otomatis)</label><input id="p_kode" inputmode="numeric" maxlength="5" value="${esc(p.kode)}">
+  <label>Kegiatan yang diikuti (tidak dicentang sama sekali = semua)</label>
+  ${D.kegiatan.map(k => `<label class="cek"><input type="checkbox" class="pk" value="${esc(k.id)}" ${p.kegiatan.split(',').includes(k.id) ? 'checked' : ''}> ${esc(k.nama)}</label>`).join('')}
+  <label class="cek" style="margin-top:12px"><input type="checkbox" id="p_aktif" ${p.aktif === '1' ? 'checked' : ''}> Aktif (boleh masuk)</label>
+  ${aksiBawah(`simpanPtg(this,'${esc(id)}')`, id ? `hapus(this,'hapusPetugas','${esc(id)}')` : '')}`);
+}
+function simpanPtg(btn, id) {
+  const p = { id, nama: val('p_nama'), jabatan: val('p_jabatan'), asalDesa: val('p_asalDesa'), asalKec: val('p_asalKec'), kode: val('p_kode'), aktif: $('p_aktif').checked ? '1' : '0', kegiatan: [...document.querySelectorAll('.pk:checked')].map(e => e.value).join(',') };
+  if (!p.nama) return toast('Nama petugas wajib diisi');
+  if (p.kode && !/^\d{5}$/.test(p.kode)) return toast('Kode harus 5 angka');
+  simpan(btn, 'simpanPetugas', { list: [p] });
+}
+function formBanyak() {
+  modal(`<h2>Daftar banyak petugas</h2><div class="mut">Satu orang per baris: Nama; Jabatan; Desa asal; Kecamatan asal. Kode dibuat otomatis.</div>
+  <textarea id="bm" style="min-height:180px;margin-top:8px" placeholder="Nama Petugas; PPL; Huntu; Batudaa"></textarea>${aksiBawah('simpanBanyak(this)')}`);
+}
+function simpanBanyak(btn) {
+  const list = lines($('bm').value).map(l => { const [nama, jabatan, asalDesa, asalKec] = l.split(/[;\t]/).map(x => x.trim()); return { id: '', nama, jabatan: jabatan || '', asalDesa: asalDesa || '', asalKec: asalKec || '', kode: '', kegiatan: '', aktif: '1' }; });
+  const nm = list.map(p => p.nama.toLowerCase());
+  if (!list.length) return toast('Daftar masih kosong');
+  if (nm.some((n, i) => nm.indexOf(n) !== i)) return toast('Ada nama yang ditulis dua kali');
+  simpan(btn, 'simpanPetugas', { list });
+}
+function gantiPw(btn) {
+  if (val('pw1') !== val('pw2')) return toast('Kedua password tidak sama');
+  jalan(btn, async () => { await api('gantiPassword', { pw: val('pw1') }); $('pw1').value = $('pw2').value = ''; toast('Password diganti'); });
+}
+
+$('instansi').textContent = window.INSTANSI;
+render();
+if (sesi) muat().catch(e => toast(e.message));
+if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !DEMO) navigator.serviceWorker.register('sw.js').catch(() => {});
